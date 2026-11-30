@@ -75,9 +75,10 @@
   const PLACES = ["first", "second", "third"];
   let shown = [];  // "emoji nome" per posto, per animare solo chi cambia
 
-  // podio: solo chi ha punti (a inizio partita sono tutti a 0)
+  // podio: solo chi ha punti (a inizio partita sono tutti a 0) e solo i posti svelati dal conduttore, dal 3° al 1°
   function render(data) {
-    const top = (data.top || []).filter((row) => row.punti > 0);
+    const revealed = data.rivelati ?? 0;
+    const top = (data.top || []).map((row, i) => (row.punti > 0 && i >= PLACES.length - revealed ? row : null));
     const players = data.giocatori === 1 ? "1 giocatore" : `${data.giocatori} giocatori`;
     const round = [data.round && `round ${data.round}`, data.manche && `manche ${data.manche}`].filter(Boolean).join(" • ");
     $("info").textContent = data.n ? `${round || `domanda ${data.n}`} · ${players}` : `in attesa del via · ${players}`;
@@ -99,8 +100,12 @@
     shown = PLACES.map((_, i) => (top[i] ? `${top[i].emoji} ${top[i].nome}` : ""));
   }
 
-  // si aggiorna da sola ogni 3 s; se il server non risponde lo dice al posto dello stato
+  // si aggiorna da sola ogni secondo (i posti svelati dal conduttore appaiono subito); se il server non risponde
+  // lo dice al posto dello stato
+  let busy = false;
   async function refresh() {
+    if (busy) return;
+    busy = true;
     try {
       const resp = await fetch(`${SERVER}/classifica?id=`);
       if (!resp.ok) throw new Error();
@@ -108,7 +113,7 @@
     } catch {
       $("info").textContent = "server non raggiungibile, riprovo…";
       $("info").className = "err";
-    }
+    } finally { busy = false; }
   }
 
   // la slide 1600x900 scalata e centrata nel riquadro, come PowerPoint fa con le slide;
@@ -127,7 +132,7 @@
 
   render({ n: 0, giocatori: 0, top: [] });
   refresh();
-  setInterval(refresh, 3000);
+  setInterval(refresh, 1000);
   if (window.Office) Office.onReady(() => {});
 </script>
 </body>

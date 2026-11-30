@@ -161,6 +161,8 @@
         <div class="row">
           <button id="showQr">QR</button>
           <button id="podium">Podio</button>
+          <button id="reveal">Rivela 3°</button>
+          <button id="hide" disabled>Nascondi</button>
           <button id="xlsx">Excel</button>
           <button class="danger" id="reset">Reset</button>
         </div>
@@ -210,6 +212,7 @@
   let boot = null;  // cambia solo se il server si riavvia (un reset cambia solo epoch)
   let pollBusy = false;
   let deadline = null;  // fine del tempo della domanda in corso
+  let revealed = 0;  // posti del podio svelati su classifica.html, dal 3° al 1° (dal server)
 
   // timer della domanda (solo qui: sui telefoni no, c'è quello della slide); corallo negli ultimi 10 s
   setInterval(() => {
@@ -300,6 +303,7 @@
       boot = data.boot;
       // fine del tempo in ora di questo browser, dai secondi rimasti secondo il server
       deadline = data.restanti == null ? null : Date.now() + data.restanti * 1000;
+      showReveal(data.rivelati);
       data.messages.forEach(handle);
       if (data.messages.length) render();
     } catch { serverFailed(); } finally { pollBusy = false; }
@@ -509,6 +513,21 @@
   };
 
   $("podium").onclick = () => window.open(new URL("classifica.html", location.href).href, "_blank");
+
+  // svela il podio un posto alla volta (3°, 2°, 1°) o lo ricopre, per classifiche temporanee e finale
+  function showReveal(n) {
+    revealed = n ?? 0;
+    $("reveal").textContent = revealed < 3 ? `Rivela ${3 - revealed}°` : "Podio svelato";
+    $("reveal").disabled = revealed >= 3;
+    $("hide").disabled = revealed === 0;
+  }
+
+  async function setReveal(n) {
+    try { showReveal((await post("/podio", { key, rivelati: n })).rivelati); }
+    catch (error) { $("gameError").textContent = "Podio non aggiornato: " + error.message; }
+  }
+  $("reveal").onclick = () => setReveal(revealed + 1);
+  $("hide").onclick = () => setReveal(0);
   $("showQr").onclick = () => $("qrModal").classList.remove("hidden");
   $("qrClose").onclick = () => $("qrModal").classList.add("hidden");
   $("qrDownload").onclick = () => download("sky_insight_cup_qr.png", $("qrCanvas").toDataURL("image/png"));

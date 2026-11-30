@@ -3,8 +3,9 @@
 POST /msg                   messaggio dei telefoni {id, name, emoji?, type: join|answer, answer} -> {seq, domanda, emoji}
                             name = nickname (anche ripetuto); il giocatore è riconosciuto dall'emoji, unica nella partita
                             409 se: emoji finite, domanda non partita, tempo scaduto, già risposto a questa domanda
-GET  /msg?since=N&key=K     {epoch, boot, messages, restanti}: messaggi con seq > N e secondi rimasti, solo conduttore
-GET  /classifica?id=X       {domanda in corso, giocatori, top: primi 3 (podio), me: riga di X}, pubblica
+GET  /msg?since=N&key=K     {epoch, boot, messages, restanti, rivelati}: messaggi con seq > N e secondi rimasti, solo conduttore
+GET  /classifica?id=X       {domanda in corso, giocatori, top: primi 3 (podio), rivelati, me: riga di X}, pubblica
+                            rivelati = posti del podio svelati dal conduttore (0-3, dal 3° al 1°), per classifica.html
 GET  /attesa?n=N            {domanda in corso} appena non è più la N (long-polling, max WAIT s), pubblica
                             domanda in corso = {n, round, manche, scelte, opzioni, restanti, soluzione?}: testi delle opzioni,
                             scelte = quante (0 = risposta aperta), restanti = secondi alla fine del tempo; solo a tempo
@@ -12,6 +13,7 @@ GET  /attesa?n=N            {domanda in corso} appena non è più la N (long-pol
                             Mentre il tempo corre, me.punti non conta la domanda in corso (il telefono non svela l'esito)
 GET  /quiz?key=K            domande e risposte, solo conduttore
 POST /login | /question | /reset   {"key": K[, "n": domanda]}: verifica chiave, avvia domanda, azzera la partita
+POST /podio                 {"key": K, "rivelati": 0-3}: quanti posti del podio mostrare (0 dopo ogni reset o riavvio)
 `epoch` cambia a ogni reset o riavvio, così il conduttore sa che la numerazione è ripartita; `boot` solo al riavvio,
 così distingue un riavvio (riprende la partita) da un reset fatto da un'altra pagina del conduttore (riparte da zero).
 Tempo: `tempo` secondi dal via (default DEFAULT_TIME), poi le risposte sono rifiutate (409 timeout); `restanti` lo dice ai telefoni.
@@ -102,9 +104,10 @@ def _score(n, answer, seconds):
 
 def _new_game():
     # n = domanda in corso, start = ora del via, answered = (domanda, id) già risposti, emoji = id -> emoji,
-    # owners = emoji -> id, scores = id -> {nome, emoji, punti, giuste, secondi}, solved = domande con già una risposta giusta
+    # owners = emoji -> id, scores = id -> {nome, emoji, punti, giuste, secondi}, solved = domande con già una risposta giusta,
+    # rivelati = posti del podio svelati (si parte nascosti)
     return {"epoch": secrets.token_hex(4), "messages": [], "n": 0, "start": None, "answered": set(),
-            "emoji": {}, "owners": {}, "scores": {}, "solved": set(), "quiz": _load_quiz()}
+            "emoji": {}, "owners": {}, "scores": {}, "solved": set(), "quiz": _load_quiz(), "rivelati": 0}
 
 
 def _ranking():
@@ -211,7 +214,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "punti": last.get("punti", 0) if answered_now else 0}
             for row in ranking + ([me] if me else []):
                 row.pop("id")
-            return self._send(200, {**current, "giocatori": len(ranking), "top": ranking[:PODIUM], "me": me})
+            return self._send(200, {**current, "giocatori": len(ranking), "top": ranking[:PODIUM],
+                                    "rivelati": _game["rivelati"], "me": me})
         if url.path == "/attesa":
             seen = int(query.get("n", ["0"])[0] or 0)
             with _changed:
@@ -226,7 +230,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"quiz": _game["quiz"]})
         since = int(query.get("since", ["0"])[0] or 0)
         with _lock:
-            body = {"epoch": _game["epoch"], "boot": BOOT, "messages": _game["messages"][since:], "restanti": _current()["restanti"]}
+            body = {"epoch": _game["epoch"], "boot": BOOT, "messages": _game["messages"][since:], "restanti": _current()["restanti"],
+                    "rivelati": _game["rivelati"]}
         self._send(200, body)
 
     def _post(self):
@@ -276,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload.update(answer=answer, domanda=n, corretta=correct, secondi=seconds, punti=points, primo=first)
                 seq = _append(payload, now)
                 return self._send(200, {"seq": seq, "domanda": n, "emoji": emoji}) if seq else self._send(429)
-            if path not in ("/login", "/question", "/reset"):
+            if path not in ("/login", "/question", "/reset", "/podio"):
                 return self._send(404)
             if not _is_host(payload.get("key", "")):
                 return self._send(403, {"error": "chiave errata" if HOST_KEY else "HOST_KEY non impostata sul server"})
@@ -289,7 +294,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/reset":
                 _game.update(_new_game())
                 _changed.notify_all()
-            self._send(200, {"epoch": _game["epoch"]})
+            elif path == "/podio":
+                # valore assoluto e non "uno in più": un doppio clic non svela due posti
+                _game["rivelati"] = min(max(int(payload.get("rivelati") or 0), 0), PODIUM)
+            self._send(200, {"epoch": _game["epoch"], "rivelati": _game["rivelati"]})
 
     def log_message(self, *args):
         pass
