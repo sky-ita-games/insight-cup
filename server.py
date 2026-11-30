@@ -4,10 +4,7 @@ POST /msg                   messaggio dei telefoni {id, name, emoji?, type: join
                             name = nickname (anche ripetuto); il giocatore è riconosciuto dall'emoji, unica nella partita
                             409 se: emoji finite, domanda non partita, tempo scaduto, già risposto a questa domanda
 GET  /msg?since=N&key=K     {epoch, boot, messages, restanti}: messaggi con seq > N e secondi rimasti, solo conduttore
-GET  /classifica?id=X       {domanda in corso, giocatori, top: primi 3 (podio), ultimo, finita, recupero?, me: riga di X}, pubblica
-                            ultimo = ultimo in classifica {pos, emoji, nome, punti, pari: quanti altri a pari merito};
-                            recupero solo a partita finita = chi ha guadagnato più posizioni tra la fine del primo round
-                            e la fine {emoji, nome, da, a} (tra chi ha risposto nel primo round; null se nessuno è salito)
+GET  /classifica?id=X       {domanda in corso, giocatori, top: primi 3 (podio), me: riga di X}, pubblica
 GET  /attesa?n=N            {domanda in corso} appena non è più la N (long-polling, max WAIT s), pubblica
                             domanda in corso = {n, round, manche, scelte, opzioni, restanti, soluzione?}: testi delle opzioni,
                             scelte = quante (0 = risposta aperta), restanti = secondi alla fine del tempo; solo a tempo
@@ -23,7 +20,6 @@ Correttezza da quiz.json (Secret File di Render, mai nel repo pubblico): nelle d
 piccoli refusi (vedi _matches); a parità di punti vince chi ha meno secondi totali sulle risposte giuste.
 """
 import hmac
-import itertools
 import json
 import os
 import random
@@ -106,50 +102,13 @@ def _score(n, answer, seconds):
 
 def _new_game():
     # n = domanda in corso, start = ora del via, answered = (domanda, id) già risposti, emoji = id -> emoji,
-    # owners = emoji -> id, scores = id -> {nome, emoji, punti, giuste, secondi, domande: {n: (punti, secondi)}}, solved = domande con già una risposta giusta
+    # owners = emoji -> id, scores = id -> {nome, emoji, punti, giuste, secondi}, solved = domande con già una risposta giusta
     return {"epoch": secrets.token_hex(4), "messages": [], "n": 0, "start": None, "answered": set(),
             "emoji": {}, "owners": {}, "scores": {}, "solved": set(), "quiz": _load_quiz()}
 
 
 def _ranking():
     return sorted(_game["scores"].items(), key=lambda item: (-item[1]["punti"], item[1]["secondi"]))
-
-
-def _positions(keys):
-    """Posizione per id da {id: chiave di ordinamento}, a pari merito la stessa (1, 2, 2, 4)."""
-    positions, previous = {}, None
-    for i, (player_id, key) in enumerate(sorted(keys.items(), key=lambda item: item[1])):
-        if key != previous:
-            position, previous = i + 1, key
-        positions[player_id] = position
-    return positions
-
-
-def _last(ranking):
-    """Ultimo in classifica, con quanti altri sono a pari merito con lui."""
-    if not ranking:
-        return None
-    score = ranking[-1][1]
-    tied = sum(1 for _, other in ranking if (other["punti"], other["secondi"]) == (score["punti"], score["secondi"])) - 1
-    return {"pos": len(ranking) - tied, "emoji": score["emoji"], "nome": score["nome"], "punti": score["punti"], "pari": tied}
-
-
-def _comeback():
-    """Chi ha guadagnato più posizioni tra la fine del primo round e la fine della partita (a parità, chi arriva più su)."""
-    quiz, scores = _game["quiz"], _game["scores"]
-    first = quiz[0].get("round") if quiz else None
-    round1 = {i + 1 for i, _ in itertools.takewhile(lambda item: item[1].get("round") == first, enumerate(quiz))}
-    played = {player_id for n, player_id in _game["answered"] if n in round1}
-    if first is None or len(round1) == len(quiz) or not played:
-        return None
-    before = _positions({player_id: (-sum(points for n, (points, _) in scores[player_id]["domande"].items() if n in round1),
-                                     sum(seconds for n, (_, seconds) in scores[player_id]["domande"].items() if n in round1))
-                         for player_id in played})
-    after = _positions({player_id: (-score["punti"], score["secondi"]) for player_id, score in scores.items()})
-    best = max(played, key=lambda player_id: (before[player_id] - after[player_id], -after[player_id]))
-    if before[best] <= after[best]:
-        return None
-    return {"emoji": scores[best]["emoji"], "nome": scores[best]["nome"], "da": before[best], "a": after[best]}
 
 
 BOOT = secrets.token_hex(4)  # cambia solo quando il processo riparte
@@ -239,12 +198,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/classifica":
             player_id = query.get("id", [""])[0]
             with _lock:
-                ordered = _ranking()
                 ranking = [{"pos": i + 1, "emoji": score["emoji"], "nome": score["nome"], "punti": score["punti"],
-                            "giuste": score["giuste"], "id": pid} for i, (pid, score) in enumerate(ordered)]
+                            "giuste": score["giuste"], "id": pid} for i, (pid, score) in enumerate(_ranking())]
                 current = _current()
-                finished = 0 < current["n"] == len(_game["quiz"]) and current["restanti"] == 0
-                extra = {"ultimo": _last(ordered), "finita": finished, "recupero": _comeback() if finished else None}
                 me = next((dict(row) for row in ranking if row["id"] == player_id), None)
                 last = _game["scores"].get(player_id, {}).get("ultima") or {}
                 answered_now = last.get("domanda") == current["n"] and current["n"] > 0
@@ -255,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "punti": last.get("punti", 0) if answered_now else 0}
             for row in ranking + ([me] if me else []):
                 row.pop("id")
-            return self._send(200, {**current, **extra, "giocatori": len(ranking), "top": ranking[:PODIUM], "me": me})
+            return self._send(200, {**current, "giocatori": len(ranking), "top": ranking[:PODIUM], "me": me})
         if url.path == "/attesa":
             seen = int(query.get("n", ["0"])[0] or 0)
             with _changed:
@@ -294,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not emoji:
                     return self._send(409, {"error": "full"})
                 n, now = _game["n"], time.time()
-                score = _game["scores"].setdefault(player_id, {"punti": 0, "giuste": 0, "secondi": 0.0, "domande": {}})
+                score = _game["scores"].setdefault(player_id, {"punti": 0, "giuste": 0, "secondi": 0.0})
                 score.update(nome=name, emoji=emoji)
                 payload = {"type": payload["type"], "id": player_id, "name": name, "emoji": emoji}
                 if payload["type"] == "answer":
@@ -316,7 +272,6 @@ class Handler(BaseHTTPRequestHandler):
                         _game["solved"].add(n)
                         score.update(punti=score["punti"] + points, giuste=score["giuste"] + 1,
                                      secondi=round(score["secondi"] + seconds, 3))
-                        score["domande"][n] = (points, seconds)  # per le posizioni a fine primo round
                     score["ultima"] = {"domanda": n, "corretta": correct, "punti": points}
                     payload.update(answer=answer, domanda=n, corretta=correct, secondi=seconds, punti=points, primo=first)
                 seq = _append(payload, now)

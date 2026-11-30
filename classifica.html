@@ -41,40 +41,23 @@
   h1 small { margin-left: 12px; font-size: 28px; font-weight: 700; letter-spacing: 4px; text-transform: uppercase; color: var(--cyan); }
   #info { font-size: 30px; color: var(--muted); }
   #info.err { color: var(--coral); font-weight: 700; }
-  /* podio a sinistra, a destra le menzioni (ultimo arrivato, recupero migliore) appoggiate al fondo */
-  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 440px; grid-template-rows: minmax(0, 1fr); gap: 28px; }
   /* il podio dentro un pannello vetro, come le card delle altre pagine; i gradini poggiano sul bordo */
   .card {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; align-items: end;
-    padding: 32px 48px 0; border-radius: 44px; overflow: hidden;
+    flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px; align-items: end;
+    padding: 32px 72px 0; border-radius: 44px; overflow: hidden;
     background: var(--panel); border: 3px solid var(--line); box-shadow: 0 30px 80px rgba(4,10,50,.35);
   }
   .spot { display: flex; flex-direction: column; align-items: center; min-width: 0; }
   .spot .emoji { font-size: 140px; line-height: 1.15; }
-  .spot .nome { max-width: 100%; font-size: 40px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spot .nome { max-width: 100%; font-size: 44px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .spot .punti { font-size: 32px; font-weight: 700; color: var(--cyan); font-variant-numeric: tabular-nums; margin-bottom: 14px; }
   .step { width: 100%; display: grid; place-items: center; border-radius: 24px 24px 0 0; font-size: 96px; font-weight: 700; }
   .first .step { height: 280px; background: linear-gradient(180deg, var(--magenta), #B80065); }
   .second .step { height: 200px; background: linear-gradient(180deg, #2FB4F2, #1288D0); }
   .third .step { height: 140px; background: linear-gradient(180deg, var(--coral), #E0393F); font-size: 80px; }
   .first { order: 2; } .second { order: 1; } .third { order: 3; }
-  aside { display: flex; flex-direction: column; justify-content: flex-end; gap: 28px; min-width: 0; }
-  .badge {
-    display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 24px; row-gap: 8px; align-items: center;
-    padding: 26px 32px 30px; border-radius: 36px;
-    background: var(--panel); border: 3px solid var(--line); box-shadow: 0 30px 80px rgba(4,10,50,.35);
-  }
-  .badge .etichetta { grid-column: 1 / -1; font-size: 24px; font-weight: 700; letter-spacing: 3px; text-transform: uppercase; color: var(--coral); }
-  .badge .emoji { font-size: 92px; line-height: 1.1; }
-  .badge .testo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .badge .nome { font-size: 38px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .badge .dettaglio { font-size: 26px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .badge.recupero { border-color: var(--magenta); box-shadow: 0 0 60px rgba(230,0,126,.35), 0 30px 80px rgba(4,10,50,.35); }
-  .badge.recupero .etichetta { color: var(--magenta); }
-  .badge.recupero .salita { color: var(--cyan); font-weight: 700; }
-  .spot.empty .emoji, .spot.empty .nome, .spot.empty .punti,
-  .badge.empty .emoji, .badge.empty .nome, .badge.empty .dettaglio { opacity: .35; }
-  .spot.pop .emoji, .badge.pop .emoji { animation: pop .6s ease-out; }
+  .spot.empty .emoji, .spot.empty .nome, .spot.empty .punti { opacity: .35; }
+  .spot.pop .emoji { animation: pop .6s ease-out; }
   @keyframes pop { 0% { transform: scale(.4); opacity: 0; } 70% { transform: scale(1.15); } 100% { transform: scale(1); opacity: 1; } }
 </style>
 </head>
@@ -84,58 +67,20 @@
     <h1><span class="sky">sky</span> insight cup <small>classifica</small></h1>
     <p id="info"></p>
   </header>
-  <main>
-    <div class="card" id="podium"></div>
-    <aside id="side"></aside>
-  </main>
+  <div class="card" id="podium"></div>
 </div>
 <script>
   const SERVER = "https://skydo.onrender.com";  // URL di server.py su Render
   const $ = (id) => document.getElementById(id);
   const PLACES = ["first", "second", "third"];
   let shown = [];  // "emoji nome" per posto, per animare solo chi cambia
-  let shownSide = {};  // idem per le menzioni
-
-  const el = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text ?? "" });
-  const plural = (n, one, many) => (n === 1 ? one : many);
-
-  // menzione: etichetta, emoji, nome e righe di dettaglio; vuota (sbiadita) se row manca
-  function badge(kind, label, row, lines) {
-    const key = row ? `${row.emoji} ${row.nome}` : "";
-    const card = el("div", `badge ${kind}${row ? "" : " empty"}${key && key !== shownSide[kind] ? " pop" : ""}`);
-    const text = el("div", "testo");
-    text.append(el("span", "nome", row ? row.nome : "—"), ...(row ? lines : [["dettaglio", " "]]).map(([cls, line]) => el("span", cls, line)));
-    card.append(el("span", "etichetta", label), el("span", "emoji", row ? row.emoji : "❔"), text);
-    shownSide[kind] = key;
-    return card;
-  }
-
-  // ultimo arrivato solo quando qualcuno ha punti (prima sono tutti a pari merito) e non è già sul podio;
-  // recupero migliore solo a partita finita
-  function renderSide(data, top) {
-    const last = top.length && data.ultimo && !top.some((row) => row.emoji === data.ultimo.emoji) ? data.ultimo : null;
-    const cards = [];
-    if (data.recupero) {
-      const up = data.recupero.da - data.recupero.a;
-      cards.push(badge("recupero", "Recupero migliore", data.recupero, [
-        ["dettaglio", `${data.recupero.da}° → ${data.recupero.a}°`],
-        ["dettaglio salita", `▲ ${up} ${plural(up, "posizione", "posizioni")}`],
-      ]));
-    } else shownSide.recupero = "";
-    cards.push(badge("ultimo", "Ultimo arrivato", last, last ? [
-      ["dettaglio", `${last.pos}° · ${last.punti} punti`],
-      ...(last.pari ? [["dettaglio", `a pari merito con ${plural(last.pari, "un altro", `altri ${last.pari}`)}`]] : []),
-    ] : []));
-    $("side").replaceChildren(...cards);
-  }
 
   // podio: solo chi ha punti (a inizio partita sono tutti a 0)
   function render(data) {
     const top = (data.top || []).filter((row) => row.punti > 0);
     const players = data.giocatori === 1 ? "1 giocatore" : `${data.giocatori} giocatori`;
     const round = [data.round && `round ${data.round}`, data.manche && `manche ${data.manche}`].filter(Boolean).join(" • ");
-    $("info").textContent = data.finita ? `partita finita · ${players}`
-      : data.n ? `${round || `domanda ${data.n}`} · ${players}` : `in attesa del via · ${players}`;
+    $("info").textContent = data.n ? `${round || `domanda ${data.n}`} · ${players}` : `in attesa del via · ${players}`;
     $("info").className = "";
     $("podium").replaceChildren(...PLACES.map((place, i) => {
       const row = top[i];
@@ -152,7 +97,6 @@
       return spot;
     }));
     shown = PLACES.map((_, i) => (top[i] ? `${top[i].emoji} ${top[i].nome}` : ""));
-    renderSide(data, top);
   }
 
   // si aggiorna da sola ogni 3 s; se il server non risponde lo dice al posto dello stato
