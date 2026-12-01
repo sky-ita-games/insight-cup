@@ -5,7 +5,7 @@ a ogni domanda dopo qualche secondo (metà giuste). Il conduttore finto legge /m
 Misura i tempi di risposta del server e conta gli errori. Fa RESET della partita all'inizio e alla fine:
 mai durante l'evento.
 
-    HOST_KEY=... python stress.py [--server URL] [--players 100] [--questions 3] [--pause 20]
+    HOST_KEY=... python stress.py [--server URL] [--players 100] [--questions 3] [--pause 20] [--burst 2]
 """
 import argparse
 import json
@@ -22,6 +22,7 @@ parser.add_argument("--server", default="https://skydo.onrender.com")
 parser.add_argument("--players", type=int, default=100)
 parser.add_argument("--questions", type=int, default=3)
 parser.add_argument("--pause", type=float, default=20, help="secondi tra una domanda e l'altra")
+parser.add_argument("--burst", type=float, help="tutti rispondono entro questi secondi dal via (default 1-10 s)")
 args = parser.parse_args()
 KEY = os.environ.get("HOST_KEY") or exit("Imposta HOST_KEY")
 
@@ -74,7 +75,7 @@ def player(i, quiz):
         if n in started:
             with lock:
                 wakeups.append(time.time() - started[n])
-        time.sleep(random.uniform(1, 10))
+        time.sleep(random.uniform(0, args.burst) if args.burst else random.uniform(1, 10))
         question = quiz[n - 1] if n <= len(quiz) else {"risposte": ["x"]}
         answer = question["risposte"][0] if random.random() < .5 else "sbagliata"
         call("risposta", "/msg", {"id": player_id, "name": name, "type": "answer", "answer": answer, "domanda": n})
